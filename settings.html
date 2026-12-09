@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kantong, Utang & Target — QishFlow</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="assets/js/config.js"></script>
+    <script src="assets/js/auth.js"></script>
+    <script src="assets/js/debt-sync.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen pb-20" x-data="settingsApp()" x-init="init()">
+
+    <!-- Top Navbar -->
+    <nav class="bg-[#1B365D] text-white sticky top-0 z-30 shadow-md">
+        <div class="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between">
+            <span class="text-lg font-bold tracking-tight">QishFlow</span>
+            <div class="flex items-center gap-4 text-xs sm:text-sm font-medium">
+                <a href="dashboard.html" class="text-slate-300 hover:text-white transition">Dashboard</a>
+                <a href="transactions.html" class="text-slate-300 hover:text-white transition">Mutasi</a>
+                <a href="settings.html" class="text-teal-300 border-b-2 border-teal-300 pb-0.5">Kantong & Utang</a>
+                <button @click="window.QishAuth.logout()" class="bg-slate-700/70 hover:bg-red-600 px-3 py-1.5 rounded-lg text-xs transition">Keluar</button>
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-5xl mx-auto px-4 pt-6 space-y-6">
+
+        <!-- Alert Notifikasi -->
+        <template x-if="toastMsg">
+            <div class="p-3.5 rounded-xl bg-teal-50 border border-teal-300 text-teal-900 text-xs font-semibold flex justify-between items-center">
+                <span x-text="toastMsg"></span>
+                <button @click="toastMsg = ''" class="text-teal-700 font-bold">&times;</button>
+            </div>
+        </template>
+        <template x-if="errorMsg">
+            <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex justify-between items-center">
+                <span x-text="errorMsg"></span>
+                <button @click="errorMsg = ''" class="text-rose-700 font-bold">&times;</button>
+            </div>
+        </template>
+
+        <!-- BAGIAN 1: PENGATURAN RASIO KANTONG (AUTO-ALLOCATION) -->
+        <section class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                    <h2 class="text-base font-bold text-[#1B365D]">Pengaturan Rasio Kantong (Wajib 100%)</h2>
+                    <p class="text-xs text-slate-500">Setiap pemasukan baru akan otomatis dipecah mengikuti persentase di bawah ini.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold px-3 py-1 rounded-full"
+                          :class="Math.round(totalPct) === 100 ? 'bg-teal-100 text-teal-800' : 'bg-rose-100 text-rose-700'"
+                          x-text="'Total: ' + totalPct + '%'"></span>
+                    <button @click="showNewWalletModal = true" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold px-3 py-1.5 rounded-lg transition">
+                        + Kantong Baru
+                    </button>
+                    <button @click="showTransferModal = true" class="text-xs bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold px-3 py-1.5 rounded-lg transition">
+                        ⇄ Transfer Saldo
+                    </button>
+                </div>
+            </div>
+
+            <div class="space-y-3">
+                <template x-for="w in wallets" :key="w.id">
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                        <div class="sm:col-span-4">
+                            <label class="text-[11px] text-slate-400 block">Nama Kantong</label>
+                            <input type="text" x-model="w.name" class="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs font-bold bg-white">
+                        </div>
+                        <div class="sm:col-span-3">
+                            <label class="text-[11px] text-slate-400 block">Platform / Rekening</label>
+                            <input type="text" x-model="w.platform_name" class="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white">
+                        </div>
+                        <div class="sm:col-span-3">
+                            <label class="text-[11px] text-slate-400 block">Saldo Saat Ini</label>
+                            <p class="text-xs font-bold text-slate-800 py-1.5" x-text="window.formatAsset(w.current_balance, w.asset_unit)"></p>
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="text-[11px] text-slate-400 block">Rasio (%)</label>
+                            <input type="number" x-model.number="w.allocation_pct" min="0" max="100" step="0.5"
+                                   class="w-full px-2.5 py-1.5 rounded border border-slate-300 text-right text-xs font-extrabold text-teal-700 bg-white">
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            <div class="flex justify-end pt-2">
+                <button @click="saveRatios()" :disabled="Math.round(totalPct) !== 100 || saving"
+                        class="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold disabled:opacity-50 transition">
+                    Simpan Perubahan Rasio
+                </button>
+            </div>
+        </section>
+
+        <!-- BAGIAN 2: MANAJEMEN UTANG & SIKLUS REALOKASI -->
+        <section class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                    <h2 class="text-base font-bold text-[#1B365D]">Daftar Kewajiban Utang (Multi-Debt)</h2>
+                    <p class="text-xs text-slate-500">Bayar cicilan dari saldo Pos Utang. Saat seluruh utang lunas, jatah persentase dapat langsung dialihkan ke tabungan.</p>
+                </div>
+                <button @click="openNewDebtModal()" class="text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3.5 py-2 rounded-lg transition">
+                    + Tambah Utang
+                </button>
+            </div>
+
+            <template x-if="debts.length === 0">
+                <p class="text-xs text-slate-400 py-4 text-center">Tidak ada utang aktif tercatat. Jika pos utang Anda masih memiliki persentase alokasi, Anda dapat mengalihkannya ke tabungan.</p>
+            </template>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <template x-for="d in debts" :key="d.id">
+                    <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between space-y-3">
+                        <div>
+                            <div class="flex items-center justify-between">
+                                <span class="text-[11px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded" x-text="'Prioritas #' + d.priority_order"></span>
+                                <span class="text-[11px] text-slate-400" x-text="d.due_date ? 'Jatuh Tempo: ' + d.due_date : 'Fleksibel'"></span>
+                            </div>
+                            <h4 class="font-bold text-slate-800 mt-2" x-text="d.creditor_name"></h4>
+                            <p class="text-xs text-slate-500 mt-1">
+                                Sisa: <strong class="text-rose-600 text-sm" x-text="window.formatAsset(d.remaining_amount, 'IDR')"></strong>
+                                <span x-text="' / ' + window.formatAsset(d.total_amount, 'IDR')"></span>
+                            </p>
+                        </div>
+                        <button @click="openPayDebtModal(d)"
+                                class="w-full py-2 rounded-lg bg-[#1B365D] hover:bg-slate-800 text-white text-xs font-bold transition">
+                            Bayar Cicilan dari Saldo Pos Utang
+                        </button>
+                    </div>
+                </template>
+            </div>
+        </section>
+
+        <!-- BAGIAN 3: TARGET TABUNGAN / INVESTASI (GOALS) -->
+        <section class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                    <h2 class="text-base font-bold text-[#1B365D]">Target Akumulasi Dana (Goals)</h2>
+                    <p class="text-xs text-slate-500">Tersinkronisasi otomatis saat pemasukan masuk maupun saat terjadi penarikan darurat.</p>
+                </div>
+                <button @click="showGoalModal = true" class="text-xs bg-teal-600 hover:bg-teal-700 text-white font-bold px-3.5 py-2 rounded-lg transition">
+                    + Target Baru
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <template x-for="g in goals" :key="g.id">
+                    <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                        <div class="flex justify-between items-center">
+                            <h4 class="font-bold text-slate-800 text-sm" x-text="g.title"></h4>
+                            <span class="text-xs font-bold text-teal-700"
+                                  x-text="Math.min(100, Math.round((Number(g.current_amount) / Number(g.target_amount)) * 100)) + '%'"></span>
+                        </div>
+                        <div class="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+                            <div class="bg-teal-600 h-2.5 rounded-full transition-all"
+                                 :style="'width: ' + Math.min(100, (Number(g.current_amount) / Number(g.target_amount)) * 100) + '%'"></div>
+                        </div>
+                        <div class="flex justify-between text-xs text-slate-500">
+                            <span x-text="window.formatAsset(g.current_amount, 'IDR')"></span>
+                            <span x-text="'Target: ' + window.formatAsset(g.target_amount, 'IDR')"></span>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </section>
+    </main>
+
+    <!-- MODAL A: TAMBAH KANTONG BARU -->
+    <div x-show="showNewWalletModal" x-cloak class="fixed inset-0 bg-slate-900/60 z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h3 class="text-base font-bold text-[#1B365D]">Tambah Kantong Alokasi Baru</h3>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="font-semibold block mb-1">Nama Kantong</label>
+                    <input type="text" x-model="newWallet.name" placeholder="Contoh: Emas Pegadaian / Dana Darurat" class="w-full px-3 py-2 border rounded-lg">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="font-semibold block mb-1">Platform</label>
+                        <input type="text" x-model="newWallet.platform_name" placeholder="SeaBank / Bibit / Pegadaian" class="w-full px-3 py-2 border rounded-lg">
+                    </div>
+                    <div>
+                        <label class="font-semibold block mb-1">Kategori</label>
+                        <select x-model="newWallet.category" class="w-full px-3 py-2 border rounded-lg bg-white">
+                            <option value="saving">Tabungan</option>
+                            <option value="invest">Investasi</option>
+                            <option value="expense">Pengeluaran</option>
+                            <option value="debt">Pos Utang</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="font-semibold block mb-1">Satuan Aset</label>
+                        <select x-model="newWallet.asset_unit" class="w-full px-3 py-2 border rounded-lg bg-white">
+                            <option value="IDR">Rupiah (IDR)</option>
+                            <option value="GRAM">Emas (Gram)</option>
+                            <option value="USD">Dolar AS (USD)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="font-semibold block mb-1">Saldo Awal</label>
+                        <input type="number" step="0.0001" x-model.number="newWallet.current_balance" class="w-full px-3 py-2 border rounded-lg">
+                    </div>
+                </div>
+            </div>
+            <div class="flex gap-2 pt-2">
+                <button @click="showNewWalletModal = false" class="w-1/3 py-2 border rounded-xl text-xs font-semibold">Batal</button>
+                <button @click="submitNewWallet()" class="w-2/3 py-2 bg-teal-600 text-white rounded-xl text-xs font-bold">Buat Kantong</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL B: TRANSFER INTERNAL ANTAR-KANTONG -->
+    <div x-show="showTransferModal" x-cloak class="fixed inset-0 bg-slate-900/60 z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h3 class="text-base font-bold text-[#1B365D]">Transfer Saldo Antar-Kantong</h3>
+            <p class="text-xs text-slate-500">Pemindahan dana internal tidak dihitung sebagai pemasukan baru dan tidak memicu pembagian persentase ulang.</p>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="font-semibold block mb-1">Dari Kantong</label>
+                    <select x-model="transferForm.fromId" class="w-full px-3 py-2 border rounded-lg bg-white">
+                        <template x-for="w in wallets" :key="w.id">
+                            <option :value="w.id" x-text="w.name + ' (' + window.formatAsset(w.current_balance, w.asset_unit) + ')'"></option>
+                        </template>
+                    </select>
+                </div>
+                <div>
+                    <label class="font-semibold block mb-1">Ke Kantong Tujuan</label>
+                    <select x-model="transferForm.toId" class="w-full px-3 py-2 border rounded-lg bg-white">
+                        <template x-for="w in wallets" :key="w.id">
+                            <option :value="w.id" x-text="w.name"></option>
+                        </template>
+                    </select>
+                </div>
+                <div>
+                    <label class="font-semibold block mb-1">Nominal Transfer</label>
+                    <input type="number" x-model.number="transferForm.amount" class="w-full px-3 py-2 border rounded-lg font-bold">
+                </div>
+                <div>
+                    <label class="font-semibold block mb-1">Catatan</label>
+                    <input type="text" x-model="transferForm.note" placeholder="Contoh: Pindah dana untuk kebutuhan mendesak" class="w-full px-3 py-2 border rounded-lg">
+                </div>
+            </div>
+            <div class="flex gap-2 pt-2">
+                <button @click="showTransferModal = false" class="w-1/3 py-2 border rounded-xl text-xs font-semibold">Batal</button>
+                <button @click="submitTransfer()" class="w-2/3 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold">Proses Transfer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL C: TAMBAH UTANG BARU (+ NEW-DEBT REVERSE REALLOCATION ALERT) -->
+    <div x-show="showNewDebtModal" x-cloak class="fixed inset-0 bg-slate-900/60 z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h3 class="text-base font-bold text-[#1B365D]">Catat Kewajiban Utang Baru</h3>
+
+            <!-- Peringatan Realokasi Masuk jika rasio pos utang saat ini 0% -->
+            <template x-if="selectedDebtWallet && Number(selectedDebtWallet.allocation_pct) === 0">
+                <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs space-y-1">
+                    <p class="font-bold">⚠️ Rasio Pos Utang Saat Ini 0%</p>
+                    <p>Setelah menyimpan utang ini, silakan geser sebagian persentase dari kantong Tabungan/Harian ke Pos Utang di bagian atas agar pemasukan berikutnya otomatis menyisihkan cicilan.</p>
+                </div>
+            </template>
+
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="font-semibold block mb-1">Pos Kantong Utang</label>
+                    <select x-model="newDebt.wallet_id" class="w-full px-3 py-2 border rounded-lg bg-white">
+                        <template x-for="w in wallets.filter(x => x.category === 'debt')" :key="w.id">
+                            <option :value="w.id" x-text="w.name + ' (Rasio: ' + w.allocation_pct + '%)'"></option>
+                        </template>
+                    </select>
+                </div>
+                <div>
+                    <label class="font-semibold block mb-1">Nama Pemberi Pinjaman / Kreditor</label>
+                    <input type="text" x-model="newDebt.creditor_name" placeholder="Contoh: Pinjaman Teman / Cicilan Laptop" class="w-full px-3 py-2 border rounded-lg">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="font-semibold block mb-1">Total Utang (Rp)</label>
+                        <input type="number" x-model.number="newDebt.total_amount" class="w-full px-3 py-2 border rounded-lg font-bold">
+                    </div>
+                    <div>
+                        <label class="font-semibold block mb-1">Urutan Prioritas</label>
+                        <input type="number" x-model.number="newDebt.priority_order" min="1" class="w-full px-3 py-2 border rounded-lg">
+                    </div>
+                </div>
+            </div>
+            <div class="flex gap-2 pt-2">
+                <button @click="showNewDebtModal = false" class="w-1/3 py-2 border rounded-xl text-xs font-semibold">Batal</button>
+                <button @click="submitNewDebt()" class="w-2/3 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold">Simpan Utang</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL D: BAYAR CICILAN UTANG -->
+    <div x-show="showPayDebtModal" x-cloak class="fixed inset-0 bg-slate-900/60 z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h3 class="text-base font-bold text-[#1B365D]" x-text="'Bayar Cicilan: ' + (activePayDebt?.creditor_name || '')"></h3>
+            <p class="text-xs text-slate-500">
+                Sisa Utang: <strong class="text-rose-600" x-text="window.formatAsset(activePayDebt?.remaining_amount || 0, 'IDR')"></strong>
+            </p>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="font-semibold block mb-1">Nominal Bayar (Rp)</label>
+                    <input type="number" x-model.number="payDebtAmount" class="w-full px-3 py-2 border rounded-lg font-bold">
+                </div>
+            </div>
+            <div class="flex gap-2 pt-2">
+                <button @click="showPayDebtModal = false" class="w-1/3 py-2 border rounded-xl text-xs font-semibold">Batal</button>
+                <button @click="submitPayDebt()" class="w-2/3 py-2 bg-teal-600 text-white rounded-xl text-xs font-bold">Konfirmasi Bayar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL E: POST-DEBT REALLOCATION MODAL (SAAT UTANG LUNAS 100%) -->
+    <div x-show="showPostDebtModal" x-cloak class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border-2 border-teal-500 shadow-2xl">
+            <div class="bg-teal-50 p-3.5 rounded-xl text-teal-900">
+                <h3 class="text-base font-bold">🎉 Selamat! Seluruh Utang pada Pos Ini Lunas 100%</h3>
+                <p class="text-xs mt-1">Porsi persentase kantong utang telah di-nol-kan. Silakan alihkan bekas jatah utang tersebut ke kantong tabungan/investasi Anda agar total kembali 100%:</p>
+            </div>
+            <div class="space-y-2 max-h-60 overflow-y-auto">
+                <template x-for="w in wallets" :key="w.id">
+                    <div class="flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border">
+                        <span class="text-xs font-bold" x-text="w.name"></span>
+                        <div class="flex items-center gap-1">
+                            <input type="number" x-model.number="w.allocation_pct" min="0" max="100" class="w-20 px-2 py-1 border rounded text-right text-xs font-bold">
+                            <span class="text-xs font-bold">%</span>
+                        </div>
+                    </div>
+                </template>
+            </div>
+            <div class="flex justify-between text-xs font-bold pt-2 border-t">
+                <span>Total Rasio Baru:</span>
+                <span :class="Math.round(totalPct) === 100 ? 'text-teal-700' : 'text-rose-600'" x-text="totalPct + '% / 100%'"></span>
+            </div>
+            <button @click="confirmPostDebtReallocation()" :disabled="Math.round(totalPct) !== 100"
+                    class="w-full py-2.5 rounded-xl bg-teal-600 text-white text-xs font-bold disabled:opacity-50">
+                Simpan Realokasi Baru
+            </button>
+        </div>
+    </div>
+
+    <!-- MODAL F: TAMBAH TARGET BARU (GOAL) -->
+    <div x-show="showGoalModal" x-cloak class="fixed inset-0 bg-slate-900/60 z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h3 class="text-base font-bold text-[#1B365D]">Buat Target Tabungan Baru</h3>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="font-semibold block mb-1">Nama Target</label>
+                    <input type="text" x-model="newGoal.title" placeholder="Contoh: Modal Tunangan & Menikah" class="w-full px-3 py-2 border rounded-lg">
+                </div>
+                <div>
+                    <label class="font-semibold block mb-1">Hubungkan ke Kantong</label>
+                    <select x-model="newGoal.wallet_id" class="w-full px-3 py-2 border rounded-lg bg-white">
+                        <template x-for="w in wallets.filter(x => x.category === 'saving' || x.category === 'invest')" :key="w.id">
+                            <option :value="w.id" x-text="w.name"></option>
+                        </template>
+                    </select>
+                </div>
+                <div>
+                    <label class="font-semibold block mb-1">Nominal Target (Rp)</label>
+                    <input type="number" x-model.number="newGoal.target_amount" placeholder="15000000" class="w-full px-3 py-2 border rounded-lg font-bold">
+                </div>
+            </div>
+            <div class="flex gap-2 pt-2">
+                <button @click="showGoalModal = false" class="w-1/3 py-2 border rounded-xl text-xs font-semibold">Batal</button>
+                <button @click="submitNewGoal()" class="w-2/3 py-2 bg-teal-600 text-white rounded-xl text-xs font-bold">Simpan Target</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function settingsApp() {
+            const today = new Date().toISOString().split('T')[0];
+            return {
+                user: null,
+                saving: false,
+                toastMsg: '',
+                errorMsg: '',
+                wallets: [],
+                debts: [],
+                goals: [],
+                showNewWalletModal: false,
+                showTransferModal: false,
+                showNewDebtModal: false,
+                showPayDebtModal: false,
+                showPostDebtModal: false,
+                showGoalModal: false,
+                newWallet: { name: '', platform_name: '', category: 'saving', asset_unit: 'IDR', current_balance: 0 },
+                transferForm: { fromId: '', toId: '', amount: '', note: '' },
+                newDebt: { wallet_id: '', creditor_name: '', total_amount: '', priority_order: 1 },
+                activePayDebt: null,
+                payDebtAmount: 0,
+                newGoal: { title: '', wallet_id: '', target_amount: '' },
+
+                async init() {
+                    this.user = await window.QishAuth.requireAuth();
+                    if (!this.user) return;
+                    await this.loadAll();
+                },
+
+                async loadAll() {
+                    const [wRes, dRes, gRes] = await Promise.all([
+                        window.sb.from('wallets').select('*').eq('user_id', this.user.id).eq('is_active', true).order('allocation_pct', { ascending: false }),
+                        window.sb.from('debts').select('*').eq('user_id', this.user.id).eq('status', 'active').order('priority_order', { ascending: true }),
+                        window.sb.from('goals').select('*').eq('user_id', this.user.id)
+                    ]);
+                    this.wallets = wRes.data || [];
+                    this.debts = dRes.data || [];
+                    this.goals = gRes.data || [];
+
+                    if (this.wallets.length >= 2) {
+                        this.transferForm.fromId = this.wallets[0].id;
+                        this.transferForm.toId = this.wallets[1].id;
+                    }
+                    const savingWallet = this.wallets.find(w => w.category === 'saving' || w.category === 'invest');
+                    if (savingWallet) this.newGoal.wallet_id = savingWallet.id;
+                },
+
+                get totalPct() {
+                    return this.wallets.reduce((sum, w) => sum + Number(w.allocation_pct || 0), 0);
+                },
+
+                get selectedDebtWallet() {
+                    return this.wallets.find(w => w.id === this.newDebt.wallet_id);
+                },
+
+                async saveRatios() {
+                    this.saving = true;
+                    this.errorMsg = '';
+                    try {
+                        await window.QishDebtSync.saveWalletAllocations(this.wallets);
+                        this.toastMsg = 'Rasio persentase kantong berhasil disimpan!';
+                        await this.loadAll();
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    } finally {
+                        this.saving = false;
+                    }
+                },
+
+                async submitNewWallet() {
+                    try {
+                        await window.QishDebtSync.createWallet(this.user.id, this.newWallet);
+                        this.showNewWalletModal = false;
+                        this.newWallet = { name: '', platform_name: '', category: 'saving', asset_unit: 'IDR', current_balance: 0 };
+                        this.toastMsg = 'Kantong baru ditambahkan! Silakan atur persentasenya hingga total 100%.';
+                        await this.loadAll();
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    }
+                },
+
+                async submitTransfer() {
+                    try {
+                        await window.QishDebtSync.transferBetweenWallets(
+                            this.transferForm.fromId, this.transferForm.toId,
+                            this.transferForm.amount, this.transferForm.note, today
+                        );
+                        this.showTransferModal = false;
+                        this.transferForm.amount = '';
+                        this.toastMsg = 'Transfer saldo antar-kantong berhasil dicatat!';
+                        await this.loadAll();
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    }
+                },
+
+                openNewDebtModal() {
+                    const debtW = this.wallets.find(w => w.category === 'debt');
+                    this.newDebt = {
+                        wallet_id: debtW ? debtW.id : '',
+                        creditor_name: '',
+                        total_amount: '',
+                        priority_order: this.debts.length + 1
+                    };
+                    this.showNewDebtModal = true;
+                },
+
+                async submitNewDebt() {
+                    try {
+                        await window.QishDebtSync.addDebt(this.user.id, this.newDebt);
+                        this.showNewDebtModal = false;
+                        this.toastMsg = 'Utang baru berhasil dicatat!';
+                        await this.loadAll();
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    }
+                },
+
+                openPayDebtModal(debt) {
+                    this.activePayDebt = debt;
+                    const debtWallet = this.wallets.find(w => w.id === debt.wallet_id);
+                    this.payDebtAmount = Math.min(Number(debt.remaining_amount), Number(debtWallet?.current_balance || 0));
+                    this.showPayDebtModal = true;
+                },
+
+                async submitPayDebt() {
+                    try {
+                        const isAllPaid = await window.QishDebtSync.payInstallment(
+                            this.activePayDebt.id, this.payDebtAmount, 'Pelunasan Cicilan', today
+                        );
+                        const paidWalletId = this.activePayDebt.wallet_id;
+                        this.showPayDebtModal = false;
+                        await this.loadAll();
+
+                        // Jika seluruh utang pada wallet tersebut LUNAS 100%, picu Post-Debt Reallocation Modal
+                        if (isAllPaid) {
+                            const w = this.wallets.find(x => x.id === paidWalletId);
+                            if (w) w.allocation_pct = 0;
+                            this.showPostDebtModal = true;
+                        } else {
+                            this.toastMsg = 'Pembayaran cicilan utang berhasil dicatat!';
+                        }
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    }
+                },
+
+                async confirmPostDebtReallocation() {
+                    await this.saveRatios();
+                    this.showPostDebtModal = false;
+                },
+
+                async submitNewGoal() {
+                    try {
+                        await window.QishDebtSync.createGoal(this.user.id, this.newGoal);
+                        this.showGoalModal = false;
+                        this.newGoal.title = '';
+                        this.newGoal.target_amount = '';
+                        this.toastMsg = 'Target tabungan berhasil dibuat!';
+                        await this.loadAll();
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    }
+                }
+            }
+        }
+    </script>
+</body>
+</html>
