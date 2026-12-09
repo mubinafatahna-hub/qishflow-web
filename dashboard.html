@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard — QishFlow</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="assets/js/config.js"></script>
+    <script src="assets/js/auth.js"></script>
+    <script src="assets/js/market.js"></script>
+    <script src="assets/js/engine.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen pb-20" x-data="dashboardApp()" x-init="init()">
+
+    <!-- Top Navbar -->
+    <nav class="bg-[#1B365D] text-white sticky top-0 z-30 shadow-md">
+        <div class="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between">
+            <div>
+                <span class="text-lg font-bold tracking-tight">QishFlow</span>
+                <span class="hidden sm:inline-block text-xs text-teal-300 ml-2" x-text="'Halo, ' + (profile.full_name || 'Pengguna')"></span>
+            </div>
+            <div class="flex items-center gap-4 text-xs sm:text-sm font-medium">
+                <a href="dashboard.html" class="text-teal-300 border-b-2 border-teal-300 pb-0.5">Dashboard</a>
+                <a href="transactions.html" class="text-slate-300 hover:text-white transition">Mutasi</a>
+                <a href="settings.html" class="text-slate-300 hover:text-white transition">Kantong & Utang</a>
+                <button @click="window.QishAuth.logout()" class="bg-slate-700/70 hover:bg-red-600 px-3 py-1.5 rounded-lg text-xs transition">Keluar</button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Container -->
+    <main class="max-w-5xl mx-auto px-4 pt-6 space-y-6">
+
+        <!-- Loading State -->
+        <div x-show="loading" class="text-center py-12 text-slate-500 text-sm">Memuat data keuangan Anda...</div>
+
+        <div x-show="!loading" x-cloak class="space-y-6">
+
+            <!-- Ringkasan Net Worth & Aksi Cepat -->
+            <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="md:col-span-2 bg-gradient-to-br from-[#1B365D] to-[#2C5282] rounded-2xl p-6 text-white shadow-sm flex flex-col justify-between">
+                    <div>
+                        <p class="text-xs uppercase tracking-wider text-teal-300 font-semibold">Estimasi Kekayaan Bersih (Net Worth)</p>
+                        <h2 class="text-3xl font-bold mt-1" x-text="window.formatAsset(netWorthIdr, 'IDR')"></h2>
+                        <div class="flex flex-wrap gap-4 mt-3 text-xs text-slate-200">
+                            <span>Total Saldo Aset: <strong class="text-white" x-text="window.formatAsset(totalAssetsIdr, 'IDR')"></strong></span>
+                            <span>Sisa Utang Aktif: <strong class="text-amber-300" x-text="window.formatAsset(totalDebtsIdr, 'IDR')"></strong></span>
+                        </div>
+                    </div>
+                    <div class="flex gap-3 mt-6">
+                        <button @click="openIncomeModal()" class="flex-1 bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold py-2.5 px-4 rounded-xl text-sm transition shadow">
+                            + Catat Pemasukan
+                        </button>
+                        <button @click="openExpenseModal()" class="flex-1 bg-white/15 hover:bg-white/25 text-white font-semibold py-2.5 px-4 rounded-xl text-sm transition">
+                            - Catat Pengeluaran
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Contextual Market Info Widget -->
+                <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Info Pasar Aset</span>
+                            <span class="text-[11px] bg-teal-50 text-teal-700 px-2 py-0.5 rounded-full font-semibold">Cache Harian</span>
+                        </div>
+                        <div class="mt-4 space-y-3">
+                            <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70">
+                                <p class="text-xs text-slate-500">Harga Emas / Gram</p>
+                                <p class="text-base font-bold text-slate-800" x-text="window.formatAsset(rates.GOLD_IDR || 0, 'IDR')"></p>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                                <p class="text-xs text-slate-500">Kurs USD / IDR</p>
+                                <p class="text-base font-bold text-slate-800" x-text="window.formatAsset(rates.USD_IDR || 0, 'IDR')"></p>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="text-[11px] text-slate-400 mt-3">Digunakan otomatis untuk konversi Net Worth kantong Emas & USD.</p>
+                </div>
+            </section>
+
+            <!-- Daftar Kantong (Wallets Auto-Allocation) -->
+            <section>
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-base font-bold text-slate-800">Kantong Alokasi Aktif</h3>
+                    <span class="text-xs font-semibold px-2.5 py-1 rounded-full"
+                          :class="Math.round(totalPct) === 100 ? 'bg-teal-100 text-teal-800' : 'bg-amber-100 text-amber-800'"
+                          x-text="'Total Rasio: ' + totalPct + '%'"></span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <template x-for="w in wallets" :key="w.id">
+                        <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm hover:border-teal-400 transition">
+                            <div class="flex items-start justify-between">
+                                <div>
+                                    <span class="text-[11px] font-bold uppercase px-2 py-0.5 rounded-md"
+                                          :class="{
+                                              'bg-rose-100 text-rose-700': w.category === 'debt',
+                                              'bg-teal-100 text-teal-700': w.category === 'saving' || w.category === 'invest',
+                                              'bg-blue-100 text-blue-700': w.category === 'expense'
+                                          }"
+                                          x-text="categoryLabel(w.category)"></span>
+                                    <h4 class="font-bold text-slate-800 mt-2" x-text="w.name"></h4>
+                                    <p class="text-xs text-slate-500" x-text="w.platform_name"></p>
+                                </div>
+                                <span class="text-sm font-extrabold text-[#1B365D] bg-slate-100 px-2.5 py-1 rounded-lg"
+                                      x-text="Number(w.allocation_pct) + '%'"></span>
+                            </div>
+                            <div class="mt-4 pt-3 border-t border-slate-100">
+                                <p class="text-xs text-slate-400">Saldo Tersedia</p>
+                                <p class="text-xl font-bold text-slate-900 mt-0.5" x-text="window.formatAsset(w.current_balance, w.asset_unit)"></p>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </section>
+
+            <!-- Mutasi Terbaru -->
+            <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-base font-bold text-slate-800">Aktivitas Terakhir</h3>
+                    <a href="transactions.html" class="text-xs font-semibold text-teal-700 hover:underline">Lihat Semua & Koreksi →</a>
+                </div>
+                <template x-if="recentTransactions.length === 0">
+                    <p class="text-sm text-slate-400 py-4 text-center">Belum ada transaksi tercatat. Mulai dengan menekan tombol "+ Catat Pemasukan".</p>
+                </template>
+                <div class="divide-y divide-slate-100">
+                    <template x-for="tx in recentTransactions" :key="tx.id">
+                        <div class="py-3 flex items-center justify-between gap-3" :class="tx.status === 'voided' ? 'opacity-40 line-through' : ''">
+                            <div>
+                                <p class="text-sm font-semibold text-slate-800" x-text="tx.note"></p>
+                                <p class="text-xs text-slate-500">
+                                    <span x-text="tx.wallets?.name || 'Kantong'"></span> •
+                                    <span x-text="tx.transaction_date"></span>
+                                    <span x-show="tx.type === 'emergency_withdrawal'" class="ml-1 text-amber-600 font-semibold">[Penarikan Darurat]</span>
+                                </p>
+                            </div>
+                            <span class="text-sm font-bold whitespace-nowrap"
+                                  :class="tx.type === 'income' ? 'text-teal-600' : 'text-rose-600'"
+                                  x-text="(tx.type === 'income' ? '+' : '-') + window.formatAsset(tx.amount, tx.wallets?.asset_unit || 'IDR')"></span>
+                        </div>
+                    </template>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- MODAL 1: INPUT PEMASUKAN & CONFIRMATION PREVIEW -->
+    <div x-show="showIncomeModal" x-cloak class="fixed inset-0 bg-slate-900/60 z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-lg font-bold text-[#1B365D]">Catat Pemasukan & Auto-Allocation</h3>
+                <button @click="showIncomeModal = false" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Nominal Masuk (Rp)</label>
+                    <input type="number" x-model.number="incomeForm.amount" @input="recalcPreview()" min="1" placeholder="Contoh: 200000"
+                           class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-bold focus:outline-none focus:border-teal-600">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal</label>
+                    <input type="date" x-model="incomeForm.date"
+                           class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-teal-600">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Sumber Dana / Keterangan</label>
+                <input type="text" x-model="incomeForm.note" placeholder="Contoh: Uang saku pengabdian / Honor proyek"
+                       class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-teal-600">
+            </div>
+
+            <!-- Confirmation Preview Card -->
+            <div x-show="incomeForm.amount > 0" class="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold uppercase text-slate-600">Preview Rincian Pembagian</span>
+                    <span class="text-[11px] text-slate-500">Bisa diubah khusus transaksi ini</span>
+                </div>
+
+                <template x-for="item in previewSplits" :key="item.wallet_id">
+                    <div class="flex items-center justify-between gap-2 bg-white p-2.5 rounded-lg border border-slate-200">
+                        <div class="min-w-0">
+                            <p class="text-xs font-bold text-slate-800 truncate" x-text="item.name + ' (' + item.allocation_pct + '%)'"></p>
+                            <p class="text-[11px] text-slate-400" x-text="item.platform_name"></p>
+                        </div>
+                        <input type="number" x-model.number="item.amount" min="0"
+                               class="w-32 px-2.5 py-1.5 rounded border border-slate-300 text-right text-xs font-bold text-teal-700">
+                    </div>
+                </template>
+
+                <div class="flex justify-between text-xs pt-2 border-t border-slate-200">
+                    <span class="text-slate-600">Total Dialokasikan:</span>
+                    <span class="font-bold"
+                          :class="previewTotal === Number(incomeForm.amount) ? 'text-teal-700' : 'text-rose-600'"
+                          x-text="window.formatAsset(previewTotal, 'IDR') + ' / ' + window.formatAsset(incomeForm.amount, 'IDR')"></span>
+                </div>
+            </div>
+
+            <template x-if="modalError">
+                <p class="text-xs text-rose-600 bg-rose-50 p-2.5 rounded-lg" x-text="modalError"></p>
+            </template>
+
+            <div class="flex gap-3 pt-2">
+                <button @click="showIncomeModal = false" class="w-1/3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600">Batal</button>
+                <button @click="confirmIncome()" :disabled="submitting || incomeForm.amount <= 0 || previewTotal !== Number(incomeForm.amount)"
+                        class="w-2/3 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold disabled:opacity-50 transition">
+                    <span x-show="!submitting">Konfirmasi & Simpan</span>
+                    <span x-show="submitting">Menyimpan...</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 2: CATAT PENGELUARAN & EMERGENCY WITHDRAWAL -->
+    <div x-show="showExpenseModal" x-cloak class="fixed inset-0 bg-slate-900/60 z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-lg font-bold text-[#1B365D]">Catat Pengeluaran</h3>
+                <button @click="showExpenseModal = false" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+            </div>
+
+            <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Ambil dari Kantong</label>
+                <select x-model="expenseForm.walletId" class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm bg-white">
+                    <template x-for="w in wallets" :key="w.id">
+                        <option :value="w.id" x-text="w.name + ' (' + window.formatAsset(w.current_balance, w.asset_unit) + ')'"></option>
+                    </template>
+                </select>
+            </div>
+
+            <!-- Soft Friction Warning jika kantong Tabungan/Investasi dipilih -->
+            <template x-if="selectedExpenseWallet && (selectedExpenseWallet.category === 'saving' || selectedExpenseWallet.category === 'invest')">
+                <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs space-y-1">
+                    <p class="font-bold">⚠️ Peringatan Penarikan Dana Tabungan/Target</p>
+                    <p>Dana di kantong ini dialokasikan untuk target masa depan. Transaksi ini akan dicatat sebagai <strong>Penarikan Darurat</strong> dan mengurangi progres target Anda.</p>
+                </div>
+            </template>
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Nominal</label>
+                    <input type="number" x-model.number="expenseForm.amount" min="1" placeholder="25000"
+                           class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-bold">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal</label>
+                    <input type="date" x-model="expenseForm.date"
+                           class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Keperluan</label>
+                <input type="text" x-model="expenseForm.note" placeholder="Contoh: Beli kuota data / Kebutuhan mendadak"
+                       class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm">
+            </div>
+
+            <template x-if="modalError">
+                <p class="text-xs text-rose-600 bg-rose-50 p-2.5 rounded-lg" x-text="modalError"></p>
+            </template>
+
+            <div class="flex gap-3 pt-2">
+                <button @click="showExpenseModal = false" class="w-1/3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600">Batal</button>
+                <button @click="confirmExpense()" :disabled="submitting || expenseForm.amount <= 0"
+                        class="w-2/3 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold disabled:opacity-50 transition">
+                    <span x-show="!submitting">Simpan Pengeluaran</span>
+                    <span x-show="submitting">Memproses...</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function dashboardApp() {
+            const today = new Date().toISOString().split('T')[0];
+            return {
+                user: null,
+                loading: true,
+                submitting: false,
+                modalError: '',
+                profile: {},
+                wallets: [],
+                debts: [],
+                goals: [],
+                recentTransactions: [],
+                rates: {},
+                showIncomeModal: false,
+                showExpenseModal: false,
+                incomeForm: { amount: '', note: '', date: today },
+                previewSplits: [],
+                expenseForm: { walletId: '', amount: '', note: '', date: today },
+
+                async init() {
+                    this.user = await window.QishAuth.requireAuth();
+                    if (!this.user) return;
+                    await this.refreshAll();
+                },
+
+                async refreshAll() {
+                    this.loading = true;
+                    const [dashData, marketRates] = await Promise.all([
+                        window.QishEngine.loadDashboardData(this.user.id),
+                        window.QishMarket.fetchRates()
+                    ]);
+                    this.profile = dashData.profile;
+                    this.wallets = dashData.wallets;
+                    this.debts = dashData.debts;
+                    this.goals = dashData.goals;
+                    this.recentTransactions = dashData.recentTransactions;
+                    this.rates = marketRates;
+                    this.loading = false;
+                },
+
+                get totalPct() {
+                    return this.wallets.reduce((sum, w) => sum + Number(w.allocation_pct || 0), 0);
+                },
+
+                get totalAssetsIdr() {
+                    return this.wallets.reduce((sum, w) => {
+                        const bal = Number(w.current_balance || 0);
+                        if (w.asset_unit === 'GRAM') return sum + (bal * (this.rates.GOLD_IDR || 0));
+                        if (w.asset_unit === 'USD') return sum + (bal * (this.rates.USD_IDR || 0));
+                        return sum + bal;
+                    }, 0);
+                },
+
+                get totalDebtsIdr() {
+                    return this.debts.reduce((sum, d) => sum + Number(d.remaining_amount || 0), 0);
+                },
+
+                get netWorthIdr() {
+                    return this.totalAssetsIdr - this.totalDebtsIdr;
+                },
+
+                get previewTotal() {
+                    return this.previewSplits.reduce((sum, s) => sum + Number(s.amount || 0), 0);
+                },
+
+                get selectedExpenseWallet() {
+                    return this.wallets.find(w => w.id === this.expenseForm.walletId);
+                },
+
+                categoryLabel(cat) {
+                    const map = { debt: 'Pos Utang', saving: 'Tabungan', invest: 'Investasi', expense: 'Pengeluaran' };
+                    return map[cat] || cat;
+                },
+
+                openIncomeModal() {
+                    this.modalError = '';
+                    this.incomeForm = { amount: '', note: '', date: today };
+                    this.previewSplits = [];
+                    this.showIncomeModal = true;
+                },
+
+                recalcPreview() {
+                    this.previewSplits = window.QishEngine.calculatePreviewSplits(this.incomeForm.amount, this.wallets);
+                },
+
+                async confirmIncome() {
+                    this.submitting = true;
+                    this.modalError = '';
+                    try {
+                        await window.QishEngine.submitIncomeAllocation(this.previewSplits, this.incomeForm.note, this.incomeForm.date);
+                        this.showIncomeModal = false;
+                        await this.refreshAll();
+                    } catch (err) {
+                        this.modalError = err.message || 'Gagal menyimpan pemasukan.';
+                    } finally {
+                        this.submitting = false;
+                    }
+                },
+
+                openExpenseModal() {
+                    this.modalError = '';
+                    const defaultWallet = this.wallets.find(w => w.category === 'expense') || this.wallets[0];
+                    this.expenseForm = {
+                        walletId: defaultWallet ? defaultWallet.id : '',
+                        amount: '',
+                        note: '',
+                        date: today
+                    };
+                    this.showExpenseModal = true;
+                },
+
+                async confirmExpense() {
+                    this.submitting = true;
+                    this.modalError = '';
+                    try {
+                        const w = this.selectedExpenseWallet;
+                        const isEmergency = w && (w.category === 'saving' || w.category === 'invest');
+                        await window.QishEngine.submitExpense(
+                            this.expenseForm.walletId,
+                            this.expenseForm.amount,
+                            isEmergency,
+                            this.expenseForm.note,
+                            this.expenseForm.date
+                        );
+                        this.showExpenseModal = false;
+                        await this.refreshAll();
+                    } catch (err) {
+                        this.modalError = err.message || 'Gagal mencatat pengeluaran.';
+                    } finally {
+                        this.submitting = false;
+                    }
+                }
+            }
+        }
+    </script>
+</body>
+</html>
