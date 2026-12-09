@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Riwayat Mutasi & Koreksi — QishFlow</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="assets/js/config.js"></script>
+    <script src="assets/js/auth.js"></script>
+    <script src="assets/js/correction.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen pb-20" x-data="txPage()" x-init="init()">
+
+    <!-- Top Navbar -->
+    <nav class="bg-[#1B365D] text-white sticky top-0 z-30 shadow-md">
+        <div class="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between">
+            <span class="text-lg font-bold tracking-tight">QishFlow</span>
+            <div class="flex items-center gap-4 text-xs sm:text-sm font-medium">
+                <a href="dashboard.html" class="text-slate-300 hover:text-white transition">Dashboard</a>
+                <a href="transactions.html" class="text-teal-300 border-b-2 border-teal-300 pb-0.5">Mutasi</a>
+                <a href="settings.html" class="text-slate-300 hover:text-white transition">Kantong & Utang</a>
+                <button @click="window.QishAuth.logout()" class="bg-slate-700/70 hover:bg-red-600 px-3 py-1.5 rounded-lg text-xs transition">Keluar</button>
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-5xl mx-auto px-4 pt-6 space-y-5">
+
+        <!-- Notifikasi -->
+        <template x-if="toastMsg">
+            <div class="p-3.5 rounded-xl bg-teal-50 border border-teal-300 text-teal-900 text-xs font-semibold flex justify-between">
+                <span x-text="toastMsg"></span>
+                <button @click="toastMsg = ''">&times;</button>
+            </div>
+        </template>
+        <template x-if="errorMsg">
+            <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex justify-between">
+                <span x-text="errorMsg"></span>
+                <button @click="errorMsg = ''">&times;</button>
+            </div>
+        </template>
+
+        <!-- Header & Filter -->
+        <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h1 class="text-lg font-bold text-[#1B365D]">Riwayat Mutasi & Audit Koreksi</h1>
+                    <p class="text-xs text-slate-500">Edit nominal atau batalkan (void) transaksi salah input tanpa merusak saldo kantong.</p>
+                </div>
+                <div class="flex flex-wrap gap-2 text-xs">
+                    <select x-model="filterType" @change="loadTransactions()" class="px-3 py-2 rounded-lg border border-slate-300 bg-white">
+                        <option value="all">Semua Jenis</option>
+                        <option value="income">Pemasukan (Alokasi)</option>
+                        <option value="expense">Pengeluaran Normal</option>
+                        <option value="emergency_withdrawal">Penarikan Darurat</option>
+                        <option value="internal_transfer">Transfer Antar-Kantong</option>
+                    </select>
+                    <select x-model="filterWalletId" @change="loadTransactions()" class="px-3 py-2 rounded-lg border border-slate-300 bg-white">
+                        <option value="all">Semua Kantong</option>
+                        <template x-for="w in wallets" :key="w.id">
+                            <option :value="w.id" x-text="w.name"></option>
+                        </template>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Daftar Transaksi -->
+            <div x-show="loading" class="text-center py-8 text-xs text-slate-400">Memuat riwayat transaksi...</div>
+
+            <div x-show="!loading" class="divide-y divide-slate-100">
+                <template x-if="transactions.length === 0">
+                    <p class="text-xs text-slate-400 py-8 text-center">Tidak ada data transaksi pada filter ini.</p>
+                </template>
+
+                <template x-for="tx in transactions" :key="tx.id">
+                    <div class="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                         :class="tx.status === 'voided' ? 'opacity-45 bg-slate-50/70 px-2 rounded-lg' : ''">
+                        <div class="space-y-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded"
+                                      :class="{
+                                          'bg-teal-100 text-teal-800': tx.type === 'income',
+                                          'bg-rose-100 text-rose-800': tx.type === 'expense',
+                                          'bg-amber-100 text-amber-800': tx.type === 'emergency_withdrawal',
+                                          'bg-blue-100 text-blue-800': tx.type === 'internal_transfer'
+                                      }"
+                                      x-text="typeLabel(tx.type)"></span>
+                                <span class="text-sm font-bold text-slate-800" :class="tx.status === 'voided' ? 'line-through' : ''" x-text="tx.note"></span>
+                                <span x-show="tx.status === 'edited'" class="text-[10px] bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded font-semibold">Diedit</span>
+                                <span x-show="tx.status === 'voided'" class="text-[10px] bg-rose-200 text-rose-800 px-1.5 py-0.5 rounded font-bold">VOID (Dibatalkan)</span>
+                            </div>
+                            <p class="text-xs text-slate-500">
+                                <strong x-text="tx.wallets?.name"></strong>
+                                <template x-if="tx.target_wallet?.name">
+                                    <span> → <strong x-text="tx.target_wallet.name"></strong></span>
+                                </template>
+                                • <span x-text="tx.transaction_date"></span>
+                            </p>
+                        </div>
+
+                        <div class="flex items-center justify-between sm:justify-end gap-3">
+                            <span class="text-sm font-extrabold whitespace-nowrap"
+                                  :class="tx.status === 'voided' ? 'line-through text-slate-400' : (tx.type === 'income' ? 'text-teal-600' : 'text-rose-600')"
+                                  x-text="(tx.type === 'income' ? '+' : '-') + window.formatAsset(tx.amount, tx.wallets?.asset_unit || 'IDR')"></span>
+
+                            <!-- Tombol Aksi Koreksi (Hanya untuk status active / edited) -->
+                            <div x-show="tx.status !== 'voided'" class="flex items-center gap-1.5">
+                                <button @click="openEditModal(tx)"
+                                        class="px-2.5 py-1 rounded-lg border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700">
+                                    Edit
+                                </button>
+                                <button @click="confirmVoidSingle(tx)"
+                                        class="px-2.5 py-1 rounded-lg border border-rose-200 hover:bg-rose-50 text-[11px] font-semibold text-rose-600">
+                                    Void
+                                </button>
+                                <button x-show="tx.type === 'income'" @click="confirmVoidBatch(tx)"
+                                        title="Batalkan seluruh pecahan pemasukan dari batch yang sama"
+                                        class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-[11px] font-semibold text-white">
+                                    Void 1 Batch
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </section>
+    </main>
+
+    <!-- MODAL EDIT / PENYESUAIAN NOMINAL -->
+    <div x-show="showEditModal" x-cloak class="fixed inset-0 bg-slate-900/60 z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h3 class="text-base font-bold text-[#1B365D]">Sesuaikan Transaksi (Audit-Safe)</h3>
+            <p class="text-xs text-slate-500">Saldo kantong terkait akan otomatis disesuaikan berdasarkan selisih nominal lama dan baru.</p>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="font-semibold block mb-1">Nominal Baru</label>
+                    <input type="number" step="0.0001" x-model.number="editForm.amount" class="w-full px-3 py-2 border rounded-lg font-bold">
+                </div>
+                <div>
+                    <label class="font-semibold block mb-1">Tanggal</label>
+                    <input type="date" x-model="editForm.date" class="w-full px-3 py-2 border rounded-lg">
+                </div>
+                <div>
+                    <label class="font-semibold block mb-1">Catatan</label>
+                    <input type="text" x-model="editForm.note" class="w-full px-3 py-2 border rounded-lg">
+                </div>
+            </div>
+            <div class="flex gap-2 pt-2">
+                <button @click="showEditModal = false" class="w-1/3 py-2 border rounded-xl text-xs font-semibold">Batal</button>
+                <button @click="submitEdit()" :disabled="saving" class="w-2/3 py-2 bg-teal-600 text-white rounded-xl text-xs font-bold">Simpan Penyesuaian</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function txPage() {
+            return {
+                user: null,
+                loading: true,
+                saving: false,
+                toastMsg: '',
+                errorMsg: '',
+                wallets: [],
+                transactions: [],
+                filterType: 'all',
+                filterWalletId: 'all',
+                showEditModal: false,
+                editForm: { id: '', amount: 0, note: '', date: '' },
+
+                async init() {
+                    this.user = await window.QishAuth.requireAuth();
+                    if (!this.user) return;
+                    const { data } = await window.sb.from('wallets').select('id, name').eq('user_id', this.user.id);
+                    this.wallets = data || [];
+                    await this.loadTransactions();
+                },
+
+                async loadTransactions() {
+                    this.loading = true;
+                    try {
+                        this.transactions = await window.QishCorrection.fetchAllTransactions(
+                            this.user.id, this.filterType, this.filterWalletId
+                        );
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+
+                typeLabel(t) {
+                    const map = {
+                        income: 'Pemasukan',
+                        expense: 'Pengeluaran',
+                        emergency_withdrawal: 'Penarikan Darurat',
+                        internal_transfer: 'Transfer Internal',
+                        adjustment: 'Penyesuaian'
+                    };
+                    return map[t] || t;
+                },
+
+                openEditModal(tx) {
+                    this.editForm = {
+                        id: tx.id,
+                        amount: Number(tx.amount),
+                        note: tx.note,
+                        date: tx.transaction_date
+                    };
+                    this.showEditModal = true;
+                },
+
+                async submitEdit() {
+                    this.saving = true;
+                    this.errorMsg = '';
+                    try {
+                        await window.QishCorrection.editTransaction(
+                            this.editForm.id, this.editForm.amount, this.editForm.note, this.editForm.date
+                        );
+                        this.showEditModal = false;
+                        this.toastMsg = 'Transaksi berhasil disesuaikan & saldo kantong telah diperbarui!';
+                        await this.loadTransactions();
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    } finally {
+                        this.saving = false;
+                    }
+                },
+
+                async confirmVoidSingle(tx) {
+                    if (!confirm(`Batalkan transaksi "${tx.note}" senilai ${window.formatAsset(tx.amount, tx.wallets?.asset_unit)}? Saldo kantong akan dikembalikan.`)) return;
+                    try {
+                        await window.QishCorrection.voidSingle(tx.id);
+                        this.toastMsg = 'Transaksi berhasil dibatalkan (VOID) dan saldo dikembalikan.';
+                        await this.loadTransactions();
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    }
+                },
+
+                async confirmVoidBatch(tx) {
+                    if (!confirm(`Batalkan SELURUH pecahan pemasukan dalam satu batch "${tx.note}"? Semua kantong penerima akan dikurangi kembali.`)) return;
+                    try {
+                        await window.QishCorrection.voidBatch(tx.batch_id);
+                        this.toastMsg = 'Seluruh batch pemasukan berhasil dibatalkan (VOID).';
+                        await this.loadTransactions();
+                    } catch (err) {
+                        this.errorMsg = err.message;
+                    }
+                }
+            }
+        }
+    </script>
+</body>
+</html>
